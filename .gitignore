@@ -1,0 +1,18 @@
+# OS / Python
+.DS_Store
+__pycache__/
+*.pyc
+
+# Local session helper (points at a personal Claude Code session)
+clauderesume.sh
+
+# Generated run outputs written beside the code (data lives on /Volumes/Evo/MyBAD)
+positive-label-curation/Stage*_report.txt
+
+# Annotator runtime state, crash logs and fallback annotation log
+.stage*_state.json
+annotation/.stageA_state.json
+annotation/stageA_errors.log
+annotation/pair_annotation_log.csv
+annotation/vendor/.stage4b_state.json
+annotation/vendor/stage4b_errors.log
