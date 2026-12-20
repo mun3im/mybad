@@ -116,6 +116,38 @@ ASEAN_COUNTRIES = [
 # Licence filter: any CC licence URL containing this token (by-nc-nd, by-nd; all versions) is rejected
 EXCLUDED_LICENSE_TOKEN = "-nd"
 
+# ========== MyBAD BUILD (BUILD_PLAN.md, stages 1b-10) ==========
+AUDIO_DIR = os.path.join(DATASET_ROOT, "audio")          # audio/<group_dir>/<Species>/xc<id>_<q>.<ext>
+CLIPS_DIR = os.path.join(DATASET_ROOT, "clips")          # clips/{native,16k}/{pos,neg}/<group_dir>/...
+RELEASE_DIR = os.path.join(DATASET_ROOT, "release")
+QUEUE_DIR = os.path.join(METADATA_DIR, "queues")
+ANNOTATION_LOG = os.path.join(METADATA_DIR, "pair_annotation_log.csv")
+
+# Phase 0 (decision B1): bird metadata imported from the frozen v0 snapshot
+BIRD_METADATA_CSV = os.path.join(METADATA_DIR, "v0_import", "Stage1out_xc_bird_metadata.csv")
+
+# Non-bird negatives: XC groups fetched from every ASEAN country (Stage 1b)
+# Bats left out (decided 2026-12-20): mostly ultrasonic (useless at 16 kHz) and 256 kHz WAVs that
+# download very slowly.
+NONBIRD_GROUPS = ["grasshoppers", "frogs", "land mammals"]
+NONBIRD_COUNTRIES = ASEAN_COUNTRIES
+STAGE1B_OUTPUT_CSV = os.path.join(METADATA_DIR, "Stage1bout_xc_nonbird_metadata.csv")
+STAGE3B_OUTPUT_CSV = os.path.join(METADATA_DIR, "Stage3bout_downloads.csv")
+
+# Clips
+CLIP_SAMPLE_RATE = 16000                                 # model-input copy; native copy kept too
+
+# Split (Stage 7): deterministic hash of the recordist, no seed
+SPLIT_SALT = "mybad-split-v1"
+SPLIT_TRAIN_PCT = 80
+SPLIT_VAL_PCT = 10                                       # test = remainder
+
+# Balance (Stage 8) and audit (Stage 9)
+BALANCE_SEED = 42
+AUDIT_N_NEG = 639                                        # Cochran, as for SEABAD's audit
+AUDIT_N_POS = 200
+AUDIT_SEED = 42
+
 # ========== XENO-CANTO API ==========
 MAX_YEAR = 2026  # Recording year <= 2026; metadata snapshot locked by 2026-12-31
 MAX_UPLOAD_DATE = "2026-12-31"  # Freeze: ignore anything uploaded to XC after this date

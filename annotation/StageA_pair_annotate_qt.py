@@ -24,8 +24,13 @@ negative. When in doubt press U: the positive is kept, the negative dropped.
 Every save or reject appends a row to the annotation log (CSV), see
 pair_core.LOG_FIELDS.
 
+Non-bird files (under audio/{grasshoppers,frogs,land_mammals,bats}/) switch to
+NON-BIRD mode automatically: one window labelled N at the loudest sound, no
+pair. V cycles windows, M/A place one, S saves, R (or U) rejects the file if a
+bird is audible.
+
 Run:  python3 StageA_pair_annotate_qt.py [--folder DIR | --file FILE | --list PATHS.txt]
-                                         [--annotator NAME] [--log CSV]
+                                         [--annotator NAME] [--log CSV] [--mode auto|bird|nonbird]
 """
 
 import argparse
@@ -181,7 +186,7 @@ class PairDetectWorker(QtCore.QObject):
 # ── Main window ──────────────────────────────────────────────────────────────
 class PairAnnotator(base.Annotator):
     def __init__(self, folder=None, single_file=None, paths=None,
-                 annotator="", log_path=DEFAULT_LOG):
+                 annotator="", log_path=DEFAULT_LOG, mode="auto"):
         # The base constructor gets no folder or file: it would start loading
         # before the pair state below exists. The queue is opened at the end
         # instead, once that state is in place (see also _ready).
@@ -195,6 +200,8 @@ class PairAnnotator(base.Annotator):
         self.neg_status = pc.NEG_PENDING
         self.annotator = annotator
         self.log_path = log_path
+        self.mode_override = mode            # "auto" = from the file's group folder
+        self.mode = pc.MODE_BIRD
         self._ready = True
         self.setWindowTitle(APP_NAME)
         if paths:
@@ -231,7 +238,9 @@ class PairAnnotator(base.Annotator):
 
         legend = QtWidgets.QLabel(
             "P (yellow) = bird present   ·   N (cyan) = bird-free, same file   ·   "
-            "If any bird is audible in N, press U.   ·   Queue: 1️⃣ = P only, 2️⃣ = P + N")
+            "If any bird is audible in N, press U.   ·   Queue: 1️⃣ = P only, 2️⃣ = P + N   ·   "
+            "Non-bird files (frogs, insects, mammals): one N at the loudest sound; V = next, "
+            "R = reject if a bird is audible")
         legend.setWordWrap(True)
         right.insertWidget(right.indexOf(self.info_label), legend)
 
@@ -272,7 +281,7 @@ class PairAnnotator(base.Annotator):
         Annotation is budgeted, so the queue should be the files chosen by
         species balancing (SB-1c), not every download.
         """
-        existing = [p for p in paths if os.path.isfile(p)]
+        existing = [p for p in (resolve_audio_path(p) for p in paths) if p]
         missing = len(paths) - len(existing)
         self.entries = [QueueEntry(p) for p in existing]
         if not self.entries:
@@ -353,9 +362,23 @@ class PairAnnotator(base.Annotator):
             data["segments"], data["S_db_full"], data["sr"])
         self.pos_cand_idx = 0
 
+        self.mode = (pc.mode_for_path(path) if self.mode_override == "auto"
+                     else self.mode_override)
         ann = annotation_path_for(path)
         saved = pc.read_pair_sidecar(ann) if os.path.exists(ann) else []
-        if saved:
+        if self.mode == pc.MODE_NONBIRD:
+            # One window, labelled N, at the loudest detected sound (fallback:
+            # loudest 3 s by RMS). No positive and no pair.
+            if not self.pos_candidates:
+                lw = pc.loudest_window(data["y"], data["sr"], data["duration"])
+                self.pos_candidates = [lw] if lw else []
+            self.neg_candidates = []
+            saved_neg = next(((s, e) for s, e, lab in saved if lab == pc.NEG), None)
+            pos, neg = None, saved_neg or (self.pos_candidates[0] if self.pos_candidates else None)
+            self.neg_status = pc.NEG_NONBIRD if saved_neg else pc.NEG_PENDING
+            note = ("loaded saved non-bird window" if saved_neg else
+                    f"NON-BIRD file: {len(self.pos_candidates)} candidate window(s), loudest first")
+        elif saved:
             pos = next(((s, e) for s, e, lab in saved if lab == pc.POS), None)
             neg = next(((s, e) for s, e, lab in saved if lab == pc.NEG), None)
             self._recompute_neg_candidates(pos)
@@ -370,7 +393,7 @@ class PairAnnotator(base.Annotator):
                     f"{len(self.neg_candidates)} negative candidate(s)")
 
         self._set_pair(pos, neg)
-        self.selected = self._index_of(pc.POS)
+        self.selected = self._index_of(pc.NEG if self.mode == pc.MODE_NONBIRD else pc.POS)
         self.dirty = False
         self._zoomed = False
         self._draw_audio()
@@ -444,6 +467,16 @@ class PairAnnotator(base.Annotator):
     def cycle_positive(self):
         if not self.audio or self._loading:
             return
+        if self.mode == pc.MODE_NONBIRD:
+            if not self.pos_candidates:
+                self.statusBar().showMessage("No candidate windows: place one with M or A.")
+                return
+            self.pos_cand_idx = (self.pos_cand_idx + 1) % len(self.pos_candidates)
+            self._set_pair(None, self.pos_candidates[self.pos_cand_idx])
+            self.neg_status = pc.NEG_PENDING
+            self._after_pair_edit(pc.NEG, f"Non-bird window {self.pos_cand_idx + 1}/"
+                                          f"{len(self.pos_candidates)}: no bird may be audible")
+            return
         if not self.pos_candidates:
             self.statusBar().showMessage("No detected positive candidates: place one with A.")
             return
@@ -460,6 +493,9 @@ class PairAnnotator(base.Annotator):
 
     def cycle_negative(self):
         if not self.audio or self._loading:
+            return
+        if self.mode == pc.MODE_NONBIRD:
+            self.cycle_positive()
             return
         if self.audio["duration"] < pc.PAIR_MIN_DURATION:
             self.statusBar().showMessage(
@@ -485,6 +521,9 @@ class PairAnnotator(base.Annotator):
     def place_positive_here(self):
         if not self.audio or self._loading:
             return
+        if self.mode == pc.MODE_NONBIRD:
+            self.place_negative_here()
+            return
         w = self._view_centre_window()
         _pos, neg = self._pair()
         if neg is not None and pc.gap_between(w, neg) < 0:
@@ -495,6 +534,12 @@ class PairAnnotator(base.Annotator):
 
     def place_negative_here(self):
         if not self.audio or self._loading:
+            return
+        if self.mode == pc.MODE_NONBIRD:
+            w = self._view_centre_window()
+            self._set_pair(None, w)
+            self.neg_status = pc.NEG_PENDING
+            self._after_pair_edit(pc.NEG, f"Non-bird window placed at {w[0]:.2f}–{w[1]:.2f} s")
             return
         if self.audio["duration"] < pc.PAIR_MIN_DURATION:
             self.statusBar().showMessage(
@@ -512,6 +557,10 @@ class PairAnnotator(base.Annotator):
     def mark_no_negative(self):
         if not self.audio or self._loading:
             return
+        if self.mode == pc.MODE_NONBIRD:
+            self.statusBar().showMessage(
+                "Non-bird file: try another window (V) or reject the file (R).")
+            return
         pos, _neg = self._pair()
         self._set_pair(pos, None)
         self.neg_status = self._no_neg_status()
@@ -519,6 +568,10 @@ class PairAnnotator(base.Annotator):
 
     def mark_negative_uncertain(self):
         if not self.audio or self._loading:
+            return
+        if self.mode == pc.MODE_NONBIRD:
+            # A possible bird in a non-bird file's window: the file gives nothing.
+            self._reject(pc.NEG_UNCERTAIN)
             return
         pos, _neg = self._pair()
         self._set_pair(pos, None)
@@ -664,10 +717,12 @@ class PairAnnotator(base.Annotator):
         d = self.audio
         pos, neg = self._pair()
         parts = [f"file {self.index + 1}/{len(self.entries)}"]
+        if self.mode == pc.MODE_NONBIRD:
+            parts.append("NON-BIRD")
         if pos:
             rms, _ = pc.window_levels_dbfs(d["y"], d["sr"], *pos)
             parts.append(f"P {pos[0]:.2f}–{pos[1]:.2f}s {rms:.1f} dBFS")
-        else:
+        elif self.mode != pc.MODE_NONBIRD:
             parts.append("P none (A to place, R to reject)")
         if neg:
             rms, _ = pc.window_levels_dbfs(d["y"], d["sr"], *neg)
@@ -710,6 +765,22 @@ class PairAnnotator(base.Annotator):
             return
         d = self.audio
         pos, neg = self._pair()
+        if self.mode == pc.MODE_NONBIRD:
+            if neg is None:
+                self.statusBar().showMessage("No window: place one (M) or reject the file (R).")
+                return
+            neg_rms, _ = pc.window_levels_dbfs(d["y"], d["sr"], *neg)
+            if neg_rms < pc.RMS_FLOOR_DBFS:
+                self.statusBar().showMessage(
+                    f"Window is near-digital silence ({neg_rms:.0f} dBFS): choose another (V). Not saved.")
+                return
+            self.stop_playback()
+            txt = self._write_annotation(self.segments, self.labels)
+            self._log("accepted", None, neg, pc.NEG_NONBIRD)
+            self.statusBar().showMessage(f"Saved non-bird N → {os.path.basename(txt)}")
+            self._refresh_list()
+            self._advance()
+            return
         if pos is None:
             self.statusBar().showMessage(
                 "No positive window: place one with A, or press R to reject this file.")
@@ -740,12 +811,15 @@ class PairAnnotator(base.Annotator):
         self._advance()
 
     def reject_and_next(self):
+        self._reject("")
+
+    def _reject(self, neg_status):
         if self._loading or self.index < 0:
             self.statusBar().showMessage("Still loading — not rejected.")
             return
         self.stop_playback()
         txt = self._write_annotation([])
-        self._log("rejected", None, None, "")
+        self._log("rejected", None, None, neg_status)
         self.statusBar().showMessage(f"Rejected → {os.path.basename(txt)}")
         self._refresh_list()
         self._advance()
@@ -771,7 +845,13 @@ class PairAnnotator(base.Annotator):
                 rms, peak = pc.window_levels_dbfs(d["y"], d["sr"], *pos)
                 row.update(pos_start=pc.fmt(pos[0]), pos_end=pc.fmt(pos[1]),
                            pos_rms_dbfs=pc.fmt(rms, 2), pos_peak_dbfs=pc.fmt(peak, 2))
-            if neg:
+            if neg and self.mode == pc.MODE_NONBIRD:
+                # The window is chosen ON the loudest sound, so event clearance
+                # and tier do not apply.
+                rms, peak = pc.window_levels_dbfs(d["y"], d["sr"], *neg)
+                row.update(neg_start=pc.fmt(neg[0]), neg_end=pc.fmt(neg[1]),
+                           neg_rms_dbfs=pc.fmt(rms, 2), neg_peak_dbfs=pc.fmt(peak, 2))
+            elif neg:
                 rms, peak = pc.window_levels_dbfs(d["y"], d["sr"], *neg)
                 clear = pc.min_event_clearance(neg, self.events)
                 row.update(neg_start=pc.fmt(neg[0]), neg_end=pc.fmt(neg[1]),
@@ -802,7 +882,26 @@ def parse_args():
     default_log = (DEFAULT_LOG if os.path.isdir(os.path.dirname(DEFAULT_LOG))
                    else os.path.join(HERE, "pair_annotation_log.csv"))
     p.add_argument("--log", default=default_log, help=f"Annotation log CSV (default: {default_log})")
+    p.add_argument("--mode", choices=["auto", "bird", "nonbird"], default="auto",
+                   help="auto: non-bird mode for files under a non-bird group folder "
+                        "(grasshoppers, frogs, land_mammals, bats); otherwise bird mode")
     return p.parse_args()
+
+
+def resolve_audio_path(path):
+    """`path`, or the same recording under another audio extension.
+
+    Stage 3b --replace-nonnative swaps a 16 kHz '<stem>.flac' for the original
+    '<stem>.mp3'/'.wav', so queues written earlier still find the file. The
+    sidecar '<stem>.txt' is shared by both, so annotations carry over.
+    """
+    if os.path.isfile(path):
+        return path
+    stem = os.path.splitext(path)[0]
+    for ext in (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".mpeg", ".aac", ".MP3", ".WAV"):
+        if os.path.isfile(stem + ext):
+            return stem + ext
+    return None
 
 
 def read_path_list(list_file):
@@ -817,7 +916,7 @@ def main():
     base._install_sigint(app)
     paths = read_path_list(args.list) if args.list else None
     win = PairAnnotator(folder=args.folder, single_file=args.file, paths=paths,
-                        annotator=args.annotator, log_path=args.log)
+                        annotator=args.annotator, log_path=args.log, mode=args.mode)
     win.show()
     pid = os.getpid()
     print(f"  {APP_NAME}  annotator={args.annotator}  log={args.log}", flush=True)

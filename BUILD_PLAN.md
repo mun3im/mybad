@@ -8,6 +8,49 @@ Every stage is **automatic (A)** except annotation and audit, which are **human 
 
 ---
 
+## Non-bird download — running since 2026-12-20
+
+- **Bats left out** (decided 2026-12-20): mostly ultrasonic, and 256 kHz WAVs that download very slowly. `config.NONBIRD_GROUPS` = grasshoppers, frogs, land mammals.
+- **Stage 1b results (pre-freeze snapshot):** 3,774 recordings after the ND and < 3 s filters (Orthoptera 3,464 · land mammals 179 · frogs 131). ND removed 50% of land mammals and 42% of frogs.
+- **Download size:** 95% WAV, many at 96–256 kHz; about 109 h of audio, roughly 75–150 GB. Measured about **50 KB/s**, so expect **about 50 GB by 31 December**.
+- **Fetch order:** frogs and land mammals first, Malaysian first, then smallest expected file, so large ultrasonic WAVs arrive last.
+- **Running detached:** `nohup ./run_build.sh nonbird-download --workers 3 >> /Volumes/Evo/MyBAD/metadata/Stage3b_nonbirds_run.log 2>&1 &`
+- **Rerun safety:** Stage 3b can be stopped and re-run any time until the freeze:
+  - re-running fetches only what's missing;
+  - files deleted by hand are fetched again;
+  - unrecorded files on disk are adopted without downloading;
+  - partial downloads restart;
+  - a lock file prevents two runs at once.
+
+  After the freeze, rerun `nonbird-meta` and then `nonbird-download` to pick up late uploads.
+- **Birds at native rate:** `./run_build.sh birds-native` replaces the 16 kHz v0 clones with original files, deleting the clone only after the original validates. Annotations carry over: the sidecar is shared by filename stem, the annotator's `--list` falls back to the new extension, and Stage 6 matches the log by stem. Avoid running it on files that are open in the annotator at that moment.
+
+## Scripts (built 2026-12-20)
+
+| Stage | Script | Status |
+|---|---|---|
+| driver | `run_build.sh` (`queue-birds`, `nonbird-meta`, `nonbird-download`, `queue-nonbirds`, `post`, `audit-report`, `release <v>`, `test`) | ✅ |
+| shared | `positive-label-curation/mybad_common.py` (naming identical to Stage 3, audio I/O, provenance, Wilson CI, round-robin) | ✅ |
+| 1a | `Stage1_xc_fetch_bird_metadata.py` (existing). It already drops ND and < 3 s before writing the pool, so C2 needed no change | ✅ |
+| 1b | `Stage1b_xc_fetch_nonbird_metadata.py` (C3) | ✅ |
+| 3b | `Stage3b_download_originals.py` (C4): verbatim originals, SHA-256, decoded length; < 3 s deleted and not recorded; **idempotent** (lock, resume, adopt, dedupe); `--replace-nonnative`; priority order. Offline tests in `test_stage3b.py` | ✅ |
+| 4 | `Stage4_deduplicate_flac.py` (existing): not yet adapted (C5). Stage 6 accepts `--exclude-ids` for its output | ⬜ |
+| 4b | `Stage4b_build_annotation_queues.py` (C6): `--kind birds` / `--kind nonbirds` | ✅ |
+| 5 | `annotation/StageA_pair_annotate_qt.py` (C7): bird mode, plus **non-bird mode** (auto from folder; one N at the loudest sound; `--mode`) | ✅ |
+| 6 | `build/stage6_extract_clips.py` (C8): from sidecars → 16 kHz and native clips | ✅ |
+| 7 | `build/stage7_split.py` (C11a): recordist-grouped hash split, no seed | ✅ |
+| 8 | `build/stage8_balance.py` (C9): **1:1 per partition**, pairs kept whole, species-balanced, `--exclude-clips` | ✅ |
+| 9 | `build/stage9_audit.py` (C10): `sample` / `listen` (blind, terminal) / `report` (Wilson CIs, exclusions) | ✅ |
+| 10 | `build/stage10_manifest.py` (C11b): release folder, manifest, SHA256SUMS, DATASHEET, PROVENANCE | ✅ |
+
+**Stage order changed from the original table below:** split (7) now comes **before** balance (8), because B3 requires 1:1 *per partition*. The audit (9) runs on the balanced set, and its failures are fed back into Stage 8 (`run_build.sh audit-report`) before release (10). The legacy Stages 5–9 in `positive-label-curation/` (RMS extraction, SEABAD-style balancing, onset QA) are superseded by the annotator plus `build/`.
+
+**Tests:**
+- `annotation/`: 20 unit tests, plus a GUI smoke test covering bird and non-bird modes.
+- `build/test_build_stages.py`: an end-to-end synthetic run of Stages 6–10.
+
+Run all with `./run_build.sh test`.
+
 ## Phase 0 — started 2026-12-20 ("get something running, grow later")
 
 **Decisions (2026-12-20):**

@@ -69,6 +69,40 @@ NEG_SHORT = "not_offered_short"        # recording shorter than PAIR_MIN_DURATIO
 
 POS, NEG = "pos", "neg"
 
+# Annotation modes. Non-bird recordings (XC groups other than birds) give one
+# negative window each, at the loudest sound, so the negative class contains
+# the animal sounds most easily confused with birds.
+MODE_BIRD, MODE_NONBIRD = "bird", "nonbird"
+NONBIRD_GROUP_DIRS = ("grasshoppers", "frogs", "land_mammals", "bats")
+NEG_NONBIRD = "nonbird_accepted"       # saved non-bird window (no bird audible)
+
+
+def mode_for_path(path):
+    """'nonbird' if any folder in `path` is a non-bird group folder, else 'bird'."""
+    parts = os.path.normpath(path).split(os.sep)
+    return MODE_NONBIRD if any(p in NONBIRD_GROUP_DIRS for p in parts) else MODE_BIRD
+
+
+def loudest_window(y, sr, duration, step=None):
+    """(start, end) of the 3-s window with the highest RMS, on a `step` grid.
+
+    Fallback for non-bird files where the event detector finds nothing.
+    """
+    step = step or CANDIDATE_STEP_S
+    seg = SEGMENT_DURATION
+    if duration < seg or len(y) == 0:
+        return None
+    csum = np.concatenate(([0.0], np.cumsum(np.asarray(y, dtype=np.float64) ** 2)))
+    n = len(y)
+    best, best_t = -1.0, 0.0
+    for t in np.arange(0.0, duration - seg + 1e-9, step):
+        a = min(n, int(round(t * sr)))
+        b = min(n, max(a + 1, int(round((t + seg) * sr))))
+        ms = (csum[b] - csum[a]) / (b - a)
+        if ms > best:
+            best, best_t = ms, float(t)
+    return (best_t, best_t + seg)
+
 
 # ── Geometry ─────────────────────────────────────────────────────────────────
 def gap_between(a, b):

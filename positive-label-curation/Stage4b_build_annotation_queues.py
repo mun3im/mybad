@@ -26,9 +26,14 @@ Outputs in <out>/:
   birds_queue.csv         every eligible file with rank, round and ranking keys
   birds_queue_report.txt  counts, coverage, estimates, code commit
 
+Non-birds (--kind nonbirds): reads the Stage 3b download table, round-robins
+over (group, species), Malaysian recordings first, then quality; queues every
+file (non-birds are few) to nonbirds_all.txt.
+
 Usage:
-  python Stage4b_build_annotation_queues.py                 # defaults below
+  python Stage4b_build_annotation_queues.py                 # birds, defaults below
   python Stage4b_build_annotation_queues.py --target 15000 --reserve-frac 0.2
+  python Stage4b_build_annotation_queues.py --kind nonbirds
 """
 
 import argparse
@@ -82,7 +87,13 @@ def main():
     ap.add_argument("--out", default=os.path.join(config.METADATA_DIR, "queues"))
     ap.add_argument("--target", type=int, default=15000)
     ap.add_argument("--reserve-frac", type=float, default=0.2)
+    ap.add_argument("--kind", choices=["birds", "nonbirds"], default="birds")
+    ap.add_argument("--downloads", default=config.STAGE3B_OUTPUT_CSV,
+                    help="Stage 3b table (non-birds)")
     args = ap.parse_args()
+    if args.kind == "nonbirds":
+        build_nonbird_queue(args)
+        return
 
     meta = pd.read_csv(args.metadata, low_memory=False)
     meta["id"] = pd.to_numeric(meta["id"], errors="coerce")
@@ -179,6 +190,39 @@ def main():
         "Note: audio is the v0 16 kHz conversion (decision B1); content above 8 kHz is not audible.",
     ]
     with open(rep_path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
+def build_nonbird_queue(args):
+    """Queue every downloaded non-bird file, round-robin over (group, species)."""
+    import mybad_common as mc
+    df = pd.read_csv(args.downloads, low_memory=False)
+    df = df[df["group_dir"].isin([mc.group_dir(g) for g in config.NONBIRD_GROUPS])]
+    df = df[df["path"].map(os.path.exists) & (df["duration_s"] >= MIN_DURATION)]
+    if df.empty:
+        sys.exit("No downloaded non-bird files found (run Stage 1b and 3b first).")
+    df = df.assign(
+        species=df["path"].map(lambda p: os.path.basename(os.path.dirname(p))),
+        my_first=(df["cnt"] != config.SPECIES_COUNTRY).astype(int),
+        q_rank=df["q"].astype(str).str.strip().str.upper().map(QUALITY_ORDER).fillna(9).astype(int))
+    df = df.sort_values(["group_dir", "species", "my_first", "q_rank", "id"])
+    groups = {k: g["path"].tolist() for k, g in df.groupby(["group_dir", "species"])}
+    order = mc.round_robin(groups)
+    os.makedirs(args.out, exist_ok=True)
+    out_txt = os.path.join(args.out, "nonbirds_all.txt")
+    stamp, commit = datetime.now().isoformat(timespec="seconds"), git_commit()
+    with open(out_txt, "w") as f:
+        f.write(f"# MyBAD non-bird annotation queue, built {stamp}, code {commit}\n" + "\n".join(order) + "\n")
+    rank = {p: i + 1 for i, p in enumerate(order)}
+    df.assign(rank=df["path"].map(rank)).sort_values("rank").drop(
+        columns=["my_first", "q_rank"]).to_csv(os.path.join(args.out, "nonbirds_queue.csv"), index=False)
+    lines = [f"MyBAD non-bird annotation queue — {stamp}", f"code commit: {commit}",
+             f"files: {len(order):,} -> {out_txt}",
+             "per group: " + str(df["group_dir"].value_counts().to_dict()),
+             f"Malaysian: {int((df['cnt'] == config.SPECIES_COUNTRY).sum()):,}",
+             f"est. annotation time at 10 s/file: {len(order) * 10 / 3600:.1f} h"]
+    with open(os.path.join(args.out, "nonbirds_queue_report.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines))
 

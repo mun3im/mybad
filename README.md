@@ -23,7 +23,9 @@ Curation code for **MyBAD**, a bird-presence detection dataset of 3-second clips
 | Path | Contents |
 |---|---|
 | `positive-label-curation/` | Stages 1–9 (Xeno-Canto metadata → download → dedup → extraction → balancing → QA). Settings in `config.py` (`DATASET_ROOT`, licence filter, `MAX_UPLOAD_DATE = 2026-12-31` freeze) |
-| `annotation/` | **MyBAD Pair Picker**, the Qt annotator for paired positive/negative windows. See `annotation/README.md` |
+| `annotation/` | **MyBAD Pair Picker**, the Qt annotator for paired positive/negative windows (birds) and single negative windows (non-birds). See `annotation/README.md` |
+| `build/` | Post-annotation stages 6–10: extract clips, recordist-grouped split, 1:1 balance, blind audit, release |
+| `run_build.sh` | Driver for all automatic stages; stops at the human ones and prints what to run |
 
 ## Before the next full build
 

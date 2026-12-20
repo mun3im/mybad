@@ -112,6 +112,21 @@ class TestNegativeCandidates(unittest.TestCase):
             self.assertGreaterEqual(c["start"], 6.0 - 1e-9)
 
 
+class TestNonBird(unittest.TestCase):
+    def test_mode_for_path(self):
+        self.assertEqual(pc.mode_for_path("/x/audio/frogs/Sp/xc1_A.mp3"), pc.MODE_NONBIRD)
+        self.assertEqual(pc.mode_for_path("/x/audio/land_mammals/Sp/xc1_A.mp3"), pc.MODE_NONBIRD)
+        self.assertEqual(pc.mode_for_path("/x/audio/birds/Sp/xc1_A.flac"), pc.MODE_BIRD)
+
+    def test_loudest_window(self):
+        y = noise(20.0)
+        y[int(12 * SR):int(15 * SR)] += noise(3.0, level=0.2, seed=3)
+        s, e = pc.loudest_window(y, SR, 20.0)
+        self.assertAlmostEqual(e - s, 3.0)
+        self.assertLessEqual(pc.gap_between((s, e), (12.0, 15.0)), -2.5)
+        self.assertIsNone(pc.loudest_window(noise(2.0), SR, 2.0))
+
+
 class TestRankPositives(unittest.TestCase):
     def test_loudest_first(self):
         hop_s = 512 / SR                                  # DISPLAY_HOP / SR

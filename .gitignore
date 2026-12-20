@@ -241,3 +241,6 @@ annotation/stageA_errors.log
 annotation/pair_annotation_log.csv
 annotation/vendor/.stage4b_state.json
 annotation/vendor/stage4b_errors.log
+
+# Our pipeline stages live in build/ (the Python template above ignores build/)
+!build/

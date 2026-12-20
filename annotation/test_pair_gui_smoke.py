@@ -117,6 +117,30 @@ def main():
 
         win.close()
 
+        # Non-bird mode: a file under audio/frogs/ gets one N window, no P.
+        frogs = os.path.join(d, "audio", "frogs", "Test_Frog")
+        os.makedirs(frogs)
+        make_recording(os.path.join(frogs, "xc200001_A.flac"), 12.0, [7.0], seed=4)
+        make_recording(os.path.join(frogs, "xc200002_B.flac"), 12.0, [3.0], seed=5)
+        log2 = os.path.join(d, "log2.csv")
+        nb = app_mod.PairAnnotator(folder=frogs, annotator="smoke", log_path=log2)
+        check(wait_loaded(nb, app), "non-bird file loads")
+        p_, n_ = nb._pair()
+        check(nb.mode == pc.MODE_NONBIRD and p_ is None and n_ is not None, "non-bird mode: one N, no P")
+        check(n_ is not None and n_[0] <= 7.3 <= n_[1], "non-bird N covers the loudest sound")
+        nb.save_and_next()
+        rows = pc.read_pair_sidecar(os.path.join(frogs, "xc200001_A.txt"))
+        check([lab for *_x, lab in rows] == ["neg"], "non-bird sidecar has N only")
+        check(wait_loaded(nb, app), "second non-bird file loads")
+        nb.mark_negative_uncertain()
+        check(os.path.getsize(os.path.join(frogs, "xc200002_B.txt")) == 0, "U in non-bird mode rejects the file")
+        latest2 = pc.load_latest_log(log2)
+        check(latest2.get(os.path.join(frogs, "xc200001_A.flac"), {}).get("neg_status") == pc.NEG_NONBIRD,
+              "log: non-bird accepted status")
+        check(latest2.get(os.path.join(frogs, "xc200002_B.flac"), {}).get("neg_status") == pc.NEG_UNCERTAIN,
+              "log: non-bird uncertain rejection")
+        nb.close()
+
     print(f"\n{'PASSED' if not failures else f'FAILED ({len(failures)})'}")
     sys.exit(1 if failures else 0)
 
