@@ -244,3 +244,6 @@ annotation/vendor/stage4b_errors.log
 
 # Our pipeline stages live in build/ (the Python template above ignores build/)
 !build/
+
+# Field session log: real site coordinates, kept out of the public repo
+field/sessions.csv

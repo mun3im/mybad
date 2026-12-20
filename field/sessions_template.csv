@@ -1,0 +1,2 @@
+session_id,site_id,site_desc,lat,lon,habitat,date,start_local,end_local,device,mic,samplerate_recorded,gain,weather,role,double,recordist,raw_dir,notes
+S20270104_FR1_0630,FR1,Forest reserve interior near trail marker 3,3.1234,101.6543,lowland dipterocarp forest,2027-01-04,06:30,08:30,Wio Terminal,built-in,16000,fixed mid,dry calm,test,0,MZ,/Volumes/Evo/MyBAD/field/raw/S20270104_FR1_0630,example row - replace
