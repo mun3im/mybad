@@ -5,7 +5,7 @@
 - **Changes:** any later change gets a new version and is reported in the paper. It must never be made silently after seeing results.
 - **Implementation:** `field_tools.py` implements these rules. The code and this document must agree.
 
-Frozen at commit: `__________` (fill in when frozen)
+Frozen at commit: `8f687a2` (2026-12-20). The rules as of that commit are v1.
 
 Reviewer requests answered: R3-1 (same recordings, thresholds fixed beforehand, per-hour false triggers, proportion written, session-level uncertainty, event-matching rule, event-level recall) and R2-2 (continuous audio at realistic prevalence).
 
