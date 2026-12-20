@@ -15,7 +15,7 @@ The same tool is used to check the Xeno-Canto non-bird top-up recordings (SB-2g)
 > **If any bird is audible in N, even faint or distant, it is not a negative.**
 > When unsure, press **U**: the positive is kept and the negative dropped.
 
-Audition at the **native sample rate** where possible. On a ≤ 16 kHz file the tool shows a warning, because anything above 8 kHz cannot be heard.
+Every file is loaded **at 16 kHz** (MyBAD's locked format), so you hear and see exactly what a 16 kHz recorder captures. Judge only what is audible here: the label means "a bird is audible at 16 kHz".
 
 ## Run
 

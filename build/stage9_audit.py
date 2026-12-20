@@ -43,7 +43,7 @@ def sample(balanced, n_neg, n_pos, seed):
     picked = pd.concat([neg.sample(min(n_neg, len(neg)), random_state=seed),
                         pos.sample(min(n_pos, len(pos)), random_state=seed)])
     picked = picked.sample(frac=1.0, random_state=seed + 1)          # mix labels
-    out = picked[["clip_id", "label", "path_native", "path_16k"]].copy()
+    out = picked[["clip_id", "label", "path_16k"]].copy()
     out["verdict"], out["auditor"], out["audited_at"], out["notes"] = "", "", "", ""
     return out.reset_index(drop=True)
 
@@ -72,8 +72,7 @@ def listen(path, auditor):
           f"r = replay, q = quit (progress is saved after every clip).")
     for i, idx in enumerate(todo, 1):
         row = audit.loc[idx]
-        clip = row["path_native"] if os.path.exists(row["path_native"]) else row["path_16k"]
-        y, sr = mc.read_mono(clip)
+        y, sr = mc.read_mono(row["path_16k"])          # the locked 16 kHz clip
         while True:
             sd.play(y, sr)
             ans = input(f"[{i}/{len(todo)}] {row['clip_id'].rsplit('_', 1)[0]}  b/n/u/r/q? ").strip().lower()

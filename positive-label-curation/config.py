@@ -134,8 +134,20 @@ NONBIRD_COUNTRIES = ASEAN_COUNTRIES
 STAGE1B_OUTPUT_CSV = os.path.join(METADATA_DIR, "Stage1bout_xc_nonbird_metadata.csv")
 STAGE3B_OUTPUT_CSV = os.path.join(METADATA_DIR, "Stage3bout_downloads.csv")
 
-# Clips
-CLIP_SAMPLE_RATE = 16000                                 # model-input copy; native copy kept too
+# LOCKED FORMAT (decided 2026-12-20): MyBAD targets bird detection on resource-
+# constrained recorders, so all audio, annotation and clips are 16 kHz mono PCM_16.
+# Labels mean "a bird is audible AT 16 kHz in this 3-s window". The 3-s window
+# matches BirdNET's analysis window (direct benchmarking); continuous recordings
+# are processed as sliding 3-s windows.
+CLIP_SAMPLE_RATE = 16000
+CLIP_SECONDS = 3.0
+
+# Non-bird download: one 3-s clip per recording, so skip downloads expected to
+# exceed this size (long / very high-rate files). Ultrasonic-only recordings are
+# left out of the annotation queue when their loudest 3 s at 16 kHz is below
+# the annotator's digital-silence floor.
+NONBIRD_MAX_EXPECTED_MB = 30
+NONBIRD_MIN_LOUDEST_DBFS = -70.0
 
 # Split (Stage 7): deterministic hash of the recordist, no seed
 SPLIT_SALT = "mybad-split-v1"

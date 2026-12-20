@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Offline tests for Stage3b_download_originals.py (downloads are simulated).
+"""Offline tests for Stage3b_download_originals.py (downloads are simulated;
+conversion uses the real ffmpeg converter).
 
 Run:  python3 -m unittest test_stage3b -v   (from positive-label-curation/)
 """
@@ -19,8 +20,8 @@ NATIVE_SR = 44100
 
 
 def fake_download(url, out_path, *a, **k):
-    """Stand-in for download_url_to_path: writes a 5-s 44.1 kHz original."""
-    y = np.random.default_rng(0).normal(0, 0.05, NATIVE_SR * 5).astype(np.float32)
+    """Stand-in for download_resumable: writes a 5-s 44.1 kHz stereo original."""
+    y = np.random.default_rng(0).normal(0, 0.05, (NATIVE_SR * 5, 2)).astype(np.float32)
     sf.write(out_path, y, NATIVE_SR, format="WAV")
     return True, "", os.path.getsize(out_path), 0.01
 
@@ -43,46 +44,56 @@ class TestStage3b(unittest.TestCase):
         self.tmp.cleanup()
 
     def run3b(self, *extra):
-        with mock.patch.object(s3b, "download_url_to_path", side_effect=fake_download) as m:
+        with mock.patch.object(s3b, "download_resumable", side_effect=fake_download) as m:
             s3b.main(["--metadata", self.meta, "--audio-dir", self.audio,
                       "--output-csv", self.out, "--workers", "1", *extra])
             return m.call_count
 
-    def test_fetch_then_rerun_is_noop_and_missing_file_refetched(self):
+    def test_converts_to_locked_16k_mono_flac_and_drops_original(self):
+        meta_rows([1]).to_csv(self.meta, index=False)
+        self.assertEqual(self.run3b(), 1)
+        row = pd.read_csv(self.out).iloc[0]
+        self.assertTrue(row["path"].endswith("xc1_A.flac"))
+        info = sf.info(row["path"])
+        self.assertEqual((info.samplerate, info.channels, info.subtype), (16000, 1, "PCM_16"))
+        self.assertEqual((row["orig_samplerate"], row["orig_channels"], row["orig_ext"]), (NATIVE_SR, 2, ".wav"))
+        self.assertEqual(len(row["orig_sha256"]), 64)
+        self.assertGreater(row["loudest3s_dbfs"], -40)
+        folder = os.path.dirname(row["path"])
+        self.assertEqual(sorted(os.listdir(folder)), ["xc1_A.flac"])     # original deleted
+
+    def test_rerun_is_noop_and_missing_file_refetched(self):
         meta_rows([1, 2, 3]).to_csv(self.meta, index=False)
         self.assertEqual(self.run3b(), 3)
         self.assertEqual(self.run3b(), 0)                       # idempotent
         df = pd.read_csv(self.out)
-        self.assertEqual(sorted(df["id"]), [1, 2, 3])
         os.remove(df.loc[df["id"] == 2, "path"].iloc[0])
         self.assertEqual(self.run3b(), 1)                       # deleted file refetched
         self.assertEqual(len(pd.read_csv(self.out)), 3)         # still one row each
 
-    def test_replace_nonnative_keeps_sidecar(self):
-        meta_rows([7], group="birds").to_csv(self.meta, index=False)
-        folder = os.path.join(self.audio, "birds", "Test_Frog")
-        os.makedirs(folder)
-        clone = os.path.join(folder, "xc7_A.flac")
-        sf.write(clone, np.zeros(16000 * 5, np.float32), 16000)
-        with open(os.path.join(folder, "xc7_A.txt"), "w") as f:
-            f.write("1.000000\t4.000000\tpos\n")
-        self.assertEqual(self.run3b("--group-dir", "birds"), 0)  # without the flag: kept
-        self.assertTrue(os.path.exists(clone))
-        self.assertEqual(self.run3b("--group-dir", "birds", "--replace-nonnative"), 1)
-        self.assertFalse(os.path.exists(clone))
-        native = os.path.join(folder, "xc7_A.wav")
-        self.assertEqual(sf.info(native).samplerate, NATIVE_SR)
-        self.assertTrue(os.path.exists(os.path.join(folder, "xc7_A.txt")))
-        self.assertEqual(pd.read_csv(self.out)["replaced"].iloc[0], "xc7_A.flac")
-        self.assertEqual(self.run3b("--group-dir", "birds", "--replace-nonnative"), 0)
-
-    def test_adopts_unrecorded_native_file(self):
+    def test_original_from_earlier_run_is_converted_not_downloaded(self):
         meta_rows([9]).to_csv(self.meta, index=False)
-        dest, _g, _e = s3b.destination(meta_rows([9]).iloc[0], self.audio)
-        os.makedirs(os.path.dirname(dest))
-        fake_download("", dest)
-        self.assertEqual(self.run3b(), 0)                       # validated, not downloaded
-        self.assertEqual(list(pd.read_csv(self.out)["id"]), [9])
+        flac, _orig, _g, _e = s3b.destination(meta_rows([9]).iloc[0], self.audio)
+        os.makedirs(os.path.dirname(flac))
+        fake_download("", os.path.splitext(flac)[0] + ".wav")   # earlier verbatim layout
+        self.assertEqual(self.run3b(), 0)
+        self.assertEqual(sf.info(flac).samplerate, 16000)
+        self.assertFalse(os.path.exists(os.path.splitext(flac)[0] + ".wav"))
+
+    def test_existing_16k_flac_recorded_without_download(self):
+        meta_rows([5], group="birds").to_csv(self.meta, index=False)
+        flac, *_ = s3b.destination(meta_rows([5]).iloc[0], self.audio, "birds")
+        os.makedirs(os.path.dirname(flac))
+        sf.write(flac, np.random.default_rng(1).normal(0, 0.05, 16000 * 5), 16000, subtype="PCM_16")
+        self.assertEqual(self.run3b("--group-dir", "birds"), 0)
+        self.assertEqual(list(pd.read_csv(self.out)["id"]), [5])
+
+    def test_size_cap_skips_large_downloads(self):
+        rows = meta_rows([21, 22])
+        rows.loc[rows["id"] == 22, "length"] = "60:00"          # ~ 330 MB expected at 44.1 kHz
+        rows.to_csv(self.meta, index=False)
+        self.assertEqual(self.run3b("--max-expected-mb", "50"), 1)
+        self.assertEqual(list(pd.read_csv(self.out)["id"]), [21])
 
     def test_bats_excluded_and_lock(self):
         pd.concat([meta_rows([11]), meta_rows([12], group="bats")]).to_csv(self.meta, index=False)

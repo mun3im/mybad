@@ -6,12 +6,11 @@ Cut the annotated 3-s windows out of the source recordings. The annotation
 sidecars (<audio>.txt, `start<TAB>end<TAB>pos|neg`) are the source of truth
 for WHERE the windows are; the annotation log adds WHO and the levels.
 
-For each window, two mono PCM_16 WAVs:
-  clips/16k/<label>/<group>/<clip_id>.wav     16 kHz, the model-input copy
-  clips/native/<label>/<group>/<clip_id>.wav  source rate (only if != 16 kHz;
-                                               otherwise path_native = path_16k)
-No loudness normalisation (as in SEABAD): levels are part of the signal, and
-training applies random gain instead.
+For each window, one mono PCM_16 WAV at MyBAD's locked 16 kHz:
+  clips/16k/<label>/<group>/<clip_id>.wav
+(Sources are already 16 kHz FLAC; anything else is resampled.) No loudness
+normalisation (as in SEABAD): levels are part of the signal, and training
+applies random gain instead.
 
 clip_id = <group>_xc<id>_<onset ms, 7 digits>_<pos|neg>
 
@@ -113,12 +112,8 @@ def extract(audio_dir, clips_dir, log_path, metadata_paths, exclude=None, force=
             onset_ms = int(round(start * 1000))
             clip_id = f"{group}_xc{xc_id}_{onset_ms:07d}_{lab}"
             p16 = os.path.join(clips_dir, "16k", lab, group, clip_id + ".wav")
-            pnat = (p16 if sr == config.CLIP_SAMPLE_RATE
-                    else os.path.join(clips_dir, "native", lab, group, clip_id + ".wav"))
             if force or not os.path.exists(p16):
                 mc.write_pcm16(p16, mc.resample(clip, sr, config.CLIP_SAMPLE_RATE), config.CLIP_SAMPLE_RATE)
-            if pnat != p16 and (force or not os.path.exists(pnat)):
-                mc.write_pcm16(pnat, clip, sr)
             rms, peak = mc.pair_core.window_levels_dbfs(clip, sr, 0.0, SEG)
             source = ("xc_bird" if lab == mc.POS else
                       "xc_same_recording" if group == "birds" else "xc_nonbird")
@@ -127,7 +122,7 @@ def extract(audio_dir, clips_dir, log_path, metadata_paths, exclude=None, force=
                 "species": os.path.basename(os.path.dirname(audio_path)),
                 "xc_id": xc_id, "q": q, "pair_id": f"xc{xc_id}" if paired else "",
                 "paired": paired, "onset_s": round(start, 3), "src_path": audio_path, "src_sr": sr,
-                "path_16k": p16, "path_native": pnat,
+                "path_16k": p16,
                 "rms_dbfs": mc.pair_core.fmt(rms, 2), "peak_dbfs": mc.pair_core.fmt(peak, 2),
                 "annotator": log.get("annotator", ""), "neg_status": log.get("neg_status", ""),
                 "neg_tier": log.get("neg_tier", "") if lab == mc.NEG else "",

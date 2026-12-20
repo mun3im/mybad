@@ -16,7 +16,8 @@ Curation code for **MyBAD**, a bird-presence detection dataset of 3-second clips
 - **Negatives:** a bird-free 3-s window from the **same recording** as each positive (sources of at least 6 s), topped up with non-bird Xeno-Canto recordings and Malaysian field recordings. SEABAD's negatives came mostly from temperate corpora.
 - **Field partition:** independently annotated continuous Malaysian recordings, test-only.
 - **Split:** deterministic, grouped by recordist, with published clip IDs.
-- **Sample rate:** native-rate clips kept alongside 16 kHz ones.
+- **Format locked at 16 kHz mono:** 16 kHz mono PCM_16 is MyBAD's **locked format** (decided 2026-12-20). The target is bird detection on resource-constrained recorders, which sample at 16 kHz, so a clip is labelled bird-present when **a bird is audible at 16 kHz**. All audio, annotation and clips use it.
+- **3-s clips:** 3-s windows match BirdNET's analysis window, so the two can be benchmarked directly; continuous audio is processed as sliding 3-s windows.
 
 ## Layout
 
@@ -31,6 +32,6 @@ Curation code for **MyBAD**, a bird-presence detection dataset of 3-second clips
 
 The full stage-by-stage procedure, code changes and open decisions are in **`BUILD_PLAN.md`**. In short:
 
-- **Native rate:** Stage 3 (download) resamples to 16 kHz, and `Stage3a_seed_from_existing_flacs.py` only seeds 16 kHz files. Both need changing to keep native-rate audio.
+- **16 kHz on arrival:** Stage 3b converts every download to 16 kHz mono FLAC with the same ffmpeg converter as the v0 birds, so birds and non-birds share one processing chain; no native-rate copies are kept.
 - **Snapshot date:** run the definitive Stage 1 after 2026-12-31, the metadata freeze.
 - **Provenance:** record the commit hash of this repo used for each build step and release.

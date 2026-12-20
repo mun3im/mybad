@@ -89,9 +89,7 @@ class TestBuildStages(unittest.TestCase):
             info = sf.info(p)
             self.assertEqual(info.samplerate, 16000)
             self.assertEqual(info.frames, 48000)
-        nb = df[df["source"] == "xc_nonbird"].iloc[0]
-        self.assertNotEqual(nb["path_native"], nb["path_16k"])
-        self.assertEqual(sf.info(nb["path_native"]).samplerate, 44100)
+        self.assertNotIn("path_native", df.columns)                   # locked 16 kHz: one copy
         self.assertTrue(df["rec"].str.startswith(("Recordist", "Frogger")).all())
 
     def test_stage7_grouped_and_deterministic(self):
@@ -145,7 +143,7 @@ class TestBuildStages(unittest.TestCase):
         self.assertTrue((neg_audited["qa_status"] == "audit_ok").all())
         self.assertTrue((pos_audited["qa_status"] == "audit_fail").all())
         n = s10.write_checksums(out)
-        self.assertEqual(n, len(man) + int((man["file_native"] != man["file_16k"]).sum()) + 1)
+        self.assertEqual(n, len(man) + 1)                               # clips + manifest
         s10.write_datasheet(man, out, "test")
         self.assertTrue(os.path.exists(os.path.join(out, "DATASHEET.md")))
 

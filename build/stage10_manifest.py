@@ -3,8 +3,7 @@
 stage10_manifest.py — BUILD_PLAN.md Stage 10: release package.
 
 Builds  release/MyBAD_<version>/  from the selected clips:
-  audio/16k/<partition>/<label>/<clip_id>.wav      model-input copies
-  audio/native/<partition>/<label>/<clip_id>.wav   (only where native != 16 kHz)
+  audio/<partition>/<label>/<clip_id>.wav          16 kHz mono PCM_16 (locked format)
   mybad_clips.csv     one row per clip (partition, label, source, species,
                       xc_id, recordist, country, licence, levels, audit status)
   SHA256SUMS          checksums of every audio file and the manifest
@@ -34,8 +33,7 @@ import mybad_common as mc     # noqa: E402
 
 MANIFEST_COLS = ["clip_id", "partition", "label", "source", "group", "species", "gen", "sp", "en",
                  "xc_id", "q", "rec", "cnt", "lic", "pair_id", "onset_s", "src_sr",
-                 "rms_dbfs", "peak_dbfs", "neg_tier", "annotator", "qa_status",
-                 "file_16k", "file_native"]
+                 "rms_dbfs", "peak_dbfs", "neg_tier", "annotator", "qa_status", "file"]
 
 
 def place(src, dst, mode):
@@ -58,18 +56,12 @@ def build(balanced, audit, out_dir, copy_mode="clone"):
     verdict = dict(zip(audit["clip_id"], audit["verdict"])) if audit is not None else {}
     sel["qa_status"] = [qa[lab].get(verdict.get(c, ""), "unaudited")
                         for c, lab in zip(sel["clip_id"], sel["label"])]
-    files16, filesnat = [], []
+    files = []
     for row in sel.itertuples():
-        rel16 = os.path.join("audio", "16k", row.partition, row.label, row.clip_id + ".wav")
-        place(row.path_16k, os.path.join(out_dir, rel16), copy_mode)
-        files16.append(rel16)
-        if row.path_native != row.path_16k:
-            relnat = os.path.join("audio", "native", row.partition, row.label, row.clip_id + ".wav")
-            place(row.path_native, os.path.join(out_dir, relnat), copy_mode)
-            filesnat.append(relnat)
-        else:
-            filesnat.append(rel16)
-    sel["file_16k"], sel["file_native"] = files16, filesnat
+        rel = os.path.join("audio", row.partition, row.label, row.clip_id + ".wav")
+        place(row.path_16k, os.path.join(out_dir, rel), copy_mode)
+        files.append(rel)
+    sel["file"] = files
     manifest = sel.reindex(columns=MANIFEST_COLS).sort_values(["partition", "label", "clip_id"])
     manifest.to_csv(os.path.join(out_dir, "mybad_clips.csv"), index=False)
     return manifest
@@ -115,8 +107,9 @@ grouped by recordist; 1:1 positives:negatives in every partition.
 - QA status: {manifest['qa_status'].value_counts().to_dict()}
 
 ## Known limitations of this version
-- Phase 0 audio is the 16 kHz v0 conversion: content above 8 kHz was not available
-  to annotators or to the clips.
+- Format locked at 16 kHz mono by design (target: low-power recorders). Labels mean
+  "a bird is audible at 16 kHz"; species vocalising mainly above 8 kHz are under-represented.
+- 3-s clips match BirdNET's analysis window; continuous audio is processed as sliding 3-s windows.
 - See BUILD_PLAN.md in the code repository for open items.
 """
     with open(os.path.join(out_dir, "DATASHEET.md"), "w") as f:

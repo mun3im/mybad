@@ -88,6 +88,9 @@ def main():
     ap.add_argument("--target", type=int, default=15000)
     ap.add_argument("--reserve-frac", type=float, default=0.2)
     ap.add_argument("--kind", choices=["birds", "nonbirds"], default="birds")
+    ap.add_argument("--shards", type=int, default=1,
+                    help="Also split the target and reserve into N interleaved shards, one per "
+                         "annotator; each shard stays species-balanced")
     ap.add_argument("--downloads", default=config.STAGE3B_OUTPUT_CSV,
                     help="Stage 3b table (non-birds)")
     args = ap.parse_args()
@@ -161,6 +164,18 @@ def main():
         f.write(header.replace("queue", "RESERVE queue") +
                 "\n".join(df["path"].iloc[n_target:n_target + n_reserve]) + "\n")
     df.drop(columns=["q_rank"]).to_csv(csv_path, index=False)
+    shard_paths = []
+    if args.shards > 1:
+        # Rank r goes to shard (r-1) mod N: every shard takes every N-th file of the
+        # round-robin order, so each stays balanced across species.
+        for name, block in ((os.path.splitext(tgt_path)[0], df.iloc[:n_target]),
+                            (os.path.splitext(res_path)[0], df.iloc[n_target:n_target + n_reserve])):
+            for k in range(args.shards):
+                sp = f"{name}.shard{k + 1}of{args.shards}.txt"
+                with open(sp, "w") as f:
+                    f.write(header.replace("queue", f"queue shard {k + 1}/{args.shards}") +
+                            "\n".join(block["path"].iloc[k::args.shards]) + "\n")
+                shard_paths.append(sp)
 
     tgt = df.iloc[:n_target]
     rounds_complete = int((tgt.groupby("species")["round"].max()
@@ -182,12 +197,14 @@ def main():
         f"  can pair: {int(tgt['can_pair'].sum()):,}   tier 1 (Malaysia): {int((tgt['tier'] == 1).sum()):,}",
         f"  est. annotation time at {SECONDS_PER_FILE:.0f} s/file: {n_target * SECONDS_PER_FILE / 3600:.0f} h",
         f"RESERVE {n_reserve:,} files -> {res_path}",
+        *([f"SHARDS: {args.shards} per list -> " + ", ".join(os.path.basename(s) for s in shard_paths)]
+          if shard_paths else []),
         "",
         "Annotate with:",
         f"  python3 ~/Dropbox/Conda/MyBAD/annotation/StageA_pair_annotate_qt.py --list {tgt_path} --annotator <id>",
         "",
         "Note: Stage 4 deduplication has not been run on this pool yet; duplicates found later are dropped at extraction.",
-        "Note: audio is the v0 16 kHz conversion (decision B1); content above 8 kHz is not audible.",
+        "Format locked at 16 kHz mono: labels mean 'bird audible at 16 kHz'.",
     ]
     with open(rep_path, "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -197,9 +214,19 @@ def main():
 def build_nonbird_queue(args):
     """Queue every downloaded non-bird file, round-robin over (group, species)."""
     import mybad_common as mc
-    df = pd.read_csv(args.downloads, low_memory=False)
+    # The Stage 3b table may hold duplicate rows while a download is running
+    # (it is de-duplicated at the end of each run); keep the latest per id.
+    df = pd.read_csv(args.downloads, low_memory=False).drop_duplicates("id", keep="last")
     df = df[df["group_dir"].isin([mc.group_dir(g) for g in config.NONBIRD_GROUPS])]
-    df = df[df["path"].map(os.path.exists) & (df["duration_s"] >= MIN_DURATION)]
+    df = df[df["path"].map(lambda p: isinstance(p, str) and os.path.exists(p))
+            & (df["duration_s"] >= MIN_DURATION)]
+    n_before = len(df)
+    if "loudest3s_dbfs" in df.columns:
+        # Near-silent at 16 kHz = ultrasonic-only (e.g. many insect recordings):
+        # nothing a 16 kHz detector could learn from.
+        lvl = pd.to_numeric(df["loudest3s_dbfs"], errors="coerce")
+        df = df[lvl.isna() | (lvl >= config.NONBIRD_MIN_LOUDEST_DBFS)]
+    n_silent = n_before - len(df)
     if df.empty:
         sys.exit("No downloaded non-bird files found (run Stage 1b and 3b first).")
     df = df.assign(
@@ -221,6 +248,7 @@ def build_nonbird_queue(args):
              f"files: {len(order):,} -> {out_txt}",
              "per group: " + str(df["group_dir"].value_counts().to_dict()),
              f"Malaysian: {int((df['cnt'] == config.SPECIES_COUNTRY).sum()):,}",
+             f"left out as near-silent at 16 kHz (loudest 3 s < {config.NONBIRD_MIN_LOUDEST_DBFS} dBFS): {n_silent}",
              f"est. annotation time at 10 s/file: {len(order) * 10 / 3600:.1f} h"]
     with open(os.path.join(args.out, "nonbirds_queue_report.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")

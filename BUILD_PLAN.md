@@ -8,6 +8,34 @@ Every stage is **automatic (A)** except annotation and audit, which are **human 
 
 ---
 
+## Format lock: 16 kHz mono (decided 2026-12-20)
+
+16 kHz mono PCM_16 is MyBAD's **locked format** (decided 2026-12-20). The target is bird detection on resource-constrained recorders, which sample at 16 kHz, so a clip is labelled bird-present when **a bird is audible at 16 kHz**. All audio, annotation and clips use it.
+
+- **Annotation at 16 kHz is the specification, not a limitation.** The annotator loads every file at 16 kHz.
+- **No native-rate copies.** The birds-native pass is dropped (S5 reversed). Stage 3b converts each download
+  to 16 kHz mono FLAC on arrival with the v0 converter, so birds and non-birds share one processing chain.
+- **Ultrasonic-only recordings** (near-silent at 16 kHz) are left out of the annotation queue.
+- **Large downloads are skipped**, not deferred: one 3-s clip per recording doesn't justify them.
+- **3-s windows match BirdNET's analysis window, so the two can be benchmarked directly; continuous audio is processed as sliding 3-s windows.**
+- **Field recording on the deployment device** (Wio Terminal at 16 kHz) is now the top priority: hard
+  Malaysian negatives, the continuous test set (R2-2, R3-1), and the SD-card replay check, all in one.
+
+## Speed-ups (2026-12-20)
+
+**Download** (bottleneck: Xeno-Canto caps each connection at ~10 KB/s; the local line is ~18 MB/s):
+- **Resume, don't restart:** Stage 3b resumes `.part` files with HTTP Range (XC answers 206). Before this, every read timeout restarted the file from byte 0 and large files never finished; effective speed had dropped to 8 KB/s.
+- **6 connections:** 58 KB/s measured, against 39 KB/s with 3. Throughput scales roughly with connections. Kept at 6 out of courtesy to a non-profit server.
+- **Skip the long tail:** downloads expected over 30 MB (`config.NONBIRD_MAX_EXPECTED_MB`) are skipped, not deferred: with the 16 kHz lock and one 3-s clip per recording they cost far more bandwidth than they add (660 files, 72% of the volume, mostly ultrasonic insects).
+- **Line-speed log:** `tools/line_speed_logger.py log` runs detached and samples every 10 min (log `metadata/line_speed.csv`). `./run_build.sh speed-report` gives medians by hour of day and the best Xeno-Canto hours, to schedule the long tail and the native-rate bird pass.
+
+**Annotation** (the real long pole):
+- **Non-bird queue is rolling:** rebuild with `./run_build.sh queue-nonbirds` while downloads continue; annotate what has arrived. Statuses carry over through the sidecars.
+- **`--autoplay`:** plays the selected window on load and after every V/C/A/M, saving a Space press per action.
+- **`--shards N`** (Stage 4b birds): disjoint, interleaved queues for N annotators, each species-balanced (2 shards: 7,500 files and ~560 species each).
+
+**Downstream:** `./run_build.sh prelim` runs Stages 6–8 on whatever is annotated, rerunnable, for early DrongoNet experiments. The audit sample is drawn only by `post`, for the final build.
+
 ## Non-bird download — running since 2026-12-20
 
 - **Bats left out** (decided 2026-12-20): mostly ultrasonic, and 256 kHz WAVs that download very slowly. `config.NONBIRD_GROUPS` = grasshoppers, frogs, land mammals.
@@ -23,7 +51,7 @@ Every stage is **automatic (A)** except annotation and audit, which are **human 
   - a lock file prevents two runs at once.
 
   After the freeze, rerun `nonbird-meta` and then `nonbird-download` to pick up late uploads.
-- **Birds at native rate:** `./run_build.sh birds-native` replaces the 16 kHz v0 clones with original files, deleting the clone only after the original validates. Annotations carry over: the sidecar is shared by filename stem, the annotator's `--list` falls back to the new extension, and Stage 6 matches the log by stem. Avoid running it on files that are open in the annotator at that moment.
+- ~~Birds at native rate~~ **Dropped 2026-12-20 (16 kHz lock).** The v0 16 kHz bird files are the final bird audio.
 
 ## Scripts (built 2026-12-20)
 
@@ -33,11 +61,11 @@ Every stage is **automatic (A)** except annotation and audit, which are **human 
 | shared | `positive-label-curation/mybad_common.py` (naming identical to Stage 3, audio I/O, provenance, Wilson CI, round-robin) | ✅ |
 | 1a | `Stage1_xc_fetch_bird_metadata.py` (existing). It already drops ND and < 3 s before writing the pool, so C2 needed no change | ✅ |
 | 1b | `Stage1b_xc_fetch_nonbird_metadata.py` (C3) | ✅ |
-| 3b | `Stage3b_download_originals.py` (C4): verbatim originals, SHA-256, decoded length; < 3 s deleted and not recorded; **idempotent** (lock, resume, adopt, dedupe); `--replace-nonnative`; priority order. Offline tests in `test_stage3b.py` | ✅ |
+| 3b | `Stage3b_download_originals.py` (C4): **16 kHz mono FLAC on arrival** (v0 converter; the original's format, rate and SHA-256 kept as provenance); decoded length; loudest 3 s at 16 kHz; < 3 s deleted and not recorded; > 30 MB skipped; **idempotent** (lock, HTTP-Range resume, convert originals left on disk, dedupe); priority order. Offline tests in `test_stage3b.py` | ✅ |
 | 4 | `Stage4_deduplicate_flac.py` (existing): not yet adapted (C5). Stage 6 accepts `--exclude-ids` for its output | ⬜ |
 | 4b | `Stage4b_build_annotation_queues.py` (C6): `--kind birds` / `--kind nonbirds` | ✅ |
 | 5 | `annotation/StageA_pair_annotate_qt.py` (C7): bird mode, plus **non-bird mode** (auto from folder; one N at the loudest sound; `--mode`) | ✅ |
-| 6 | `build/stage6_extract_clips.py` (C8): from sidecars → 16 kHz and native clips | ✅ |
+| 6 | `build/stage6_extract_clips.py` (C8): from sidecars → 16 kHz clips | ✅ |
 | 7 | `build/stage7_split.py` (C11a): recordist-grouped hash split, no seed | ✅ |
 | 8 | `build/stage8_balance.py` (C9): **1:1 per partition**, pairs kept whole, species-balanced, `--exclude-clips` | ✅ |
 | 9 | `build/stage9_audit.py` (C10): `sample` / `listen` (blind, terminal) / `report` (Wilson CIs, exclusions) | ✅ |
@@ -57,7 +85,7 @@ Run all with `./run_build.sh test`.
 
 | ID | Decision |
 |---|---|
-| B1 | **Reuse the v0 16 kHz bird files now.** Rerun Stage 1 after the freeze and fetch native-rate originals later, as a growth step |
+| B1 | **Reuse the v0 16 kHz bird files now.** Rerun Stage 1 after the freeze for late uploads. *(Native-rate originals: dropped by the 16 kHz lock, 2026-12-20.)* |
 | B2 | **15k bird recordings first,** then grow from the reserve and later rounds |
 | B3 | **1:1 positives to negatives** |
 | B4–B7 | After B1–B3 are running, look for suitable algorithms |
@@ -82,13 +110,13 @@ The log goes to `/Volumes/Evo/MyBAD/metadata/pair_annotation_log.csv`.
 
 **After the first ~300 files:** measure negative yield (`neg_status` counts in the log) and revisit B2/B3 sizing.
 
-**Deferred to the growth phase:** Stage 4 dedup (duplicates dropped at extraction); non-bird download (Stages 1b/3) and the annotator's non-bird mode; native-rate originals (Stage 1 rerun after the freeze); B4–B7.
+**Deferred to the growth phase:** Stage 4 dedup (duplicates dropped at extraction); non-bird download (Stages 1b/3) and the annotator's non-bird mode; Stage 1 rerun after the freeze (late uploads); B4–B7.
 
-**Limitation while on v0:** 16 kHz audio means content above 8 kHz is inaudible during annotation; the annotator warns on every file. Negatives accepted now should be re-checked at native rate when originals are fetched, or the limitation reported.
+**16 kHz by design:** annotating at 16 kHz is the specification (label = bird audible at 16 kHz), not a limitation.
 
 ---
 
-## 0. Two conflicts noted at planning time (resolved by Phase 0 decisions)
+## 0. Two conflicts noted at planning time (resolved by Phase 0 decisions and the 16 kHz lock)
 
 1. **"Birds, done" refers to MYBAD_v0,** which can't be used as-is under the decisions already made.
    - v0's Stage 1 ran on 6 Dec 2026, before the `MAX_UPLOAD_DATE = 2026-12-31` freeze.
@@ -104,10 +132,10 @@ The log goes to `/Volumes/Evo/MyBAD/metadata/pair_annotation_log.csv`.
 
 ```
 metadata/                      stage CSVs, run logs, reports, annotation log, queues/
-audio/<group>/<Species_name>/  ORIGINAL files as downloaded (mp3/wav/…), plus .txt annotation sidecars
+audio/<group>/<Species_name>/  16 kHz mono FLAC (converted on arrival), plus .txt annotation sidecars
     groups: birds, grasshoppers, frogs, land_mammals, bats
-clips/native/{pos,neg}/        extracted 3-s clips at native sample rate (mono)
-clips/16k/{pos,neg}/           the same clips, 16 kHz mono PCM_16 (model input)
+
+clips/16k/{pos,neg}/<group>/   extracted 3-s clips, 16 kHz mono PCM_16 (locked format)
 field/                         own recordings (separate track; joins at Stage 9)
 release/                       final dataset package (Stage 10)
 ```
@@ -121,11 +149,11 @@ release/                       final dataset package (Stage 10)
 | **1a** Bird metadata | A | Malaysian bird species scope; tiered recording pool (Malaysia → region → anywhere), capped per species (existing logic). **ND licences dropped. Recordings < 3 s dropped at the first point they are seen, so they never enter any CSV, the pool included.** Run after 2026-12-31 | `Stage1out_xc_bird_metadata.csv` |
 | **1b** Non-bird metadata (new) | A | `grp:` ∈ {grasshoppers, frogs, land mammals, bats} × `cnt:` ∈ the 11 ASEAN countries; same ND and < 3 s rules; `group` column. Sizing on 2026-12-20 (before filtering): grasshoppers 3,539 · land mammals 359 · frogs 246 · bats 23. **The ND share may be high** (frogs, Malaysia: 40 of the first 50) | `Stage1out_xc_nonbird_metadata.csv` |
 | **2** Analyse | A | Counts per group, species, country, licence, length and format; stop-check before the long download | `Stage2_report.txt` |
-| **3** Download originals | A | Download each XC original **verbatim** into `audio/<group>/<Species>/xc<id>_<q>.<ext>`, with no resampling. Record SHA-256, bytes, format, sample rate, channels and **decoded duration**. Any file whose decoded length is under 3.0 s (XC lengths are whole seconds) is deleted and **its row removed**, so no < 3 s recording survives into any output. Resumable; skips existing files | `Stage3out_downloads.csv` |
+| **3** Download originals | A | Download each XC original and convert it on arrival to **16 kHz mono FLAC** (`audio/<group>/<Species>/xc<id>_<q>.flac`) with the v0 converter; the original is deleted. Record SHA-256, bytes, format, sample rate, channels and **decoded duration**. Any file whose decoded length is under 3.0 s (XC lengths are whole seconds) is deleted and **its row removed**, so no < 3 s recording survives into any output. Resumable; skips existing files | `Stage3out_downloads.csv` |
 | **4** Deduplicate | A | FAISS near-duplicate detection (existing Stage 4), within each group, on decoded 16 kHz mono audio in memory | `Stage4out_unique.csv` |
 | **4b** Annotation queues (new) | A | Per-group `--list` files in **round-robin species order** (each pass takes one recording per species; quality A first, Malaysian tier first). If annotation has to stop early, what's done is still species-balanced | `metadata/queues/{birds,nonbirds}.txt` |
 | **5** Annotation | **H** | MyBAD Pair Picker (§3). **Birds:** confirm P = loudest 3 s; if ≥ 6.5 s, confirm N from the negative-seek algorithm. **Non-birds:** confirm N = loudest 3 s with no bird audible | `.txt` sidecars + `pair_annotation_log.csv` |
-| **6** Extract clips | A | From the sidecars: native-rate mono clip and 16 kHz mono PCM_16 clip per window, named `xc<id>_<q>_<onset_ms>_<pos|neg>.wav`. Clip metadata joined from the annotation log (tier, levels, bandwidth, annotator). Replaces the old Stage 5's automatic RMS window choice | `Stage6out_clips.csv` |
+| **6** Extract clips | A | From the sidecars: one 16 kHz mono PCM_16 clip per window, named `xc<id>_<q>_<onset_ms>_<pos|neg>.wav`. Clip metadata joined from the annotation log (tier, levels, bandwidth, annotator). Replaces the old Stage 5's automatic RMS window choice | `Stage6out_clips.csv` |
 | **7** Balance | A | Positives: diversity-aware per-species cap (existing Stage 6 algorithm). Negatives: report and balance composition (same-recording / XC non-bird / field). Class ratio per B3. **Pairs are kept or dropped together** (B5) | `Stage7out_balanced.csv` |
 | **8** QA audit | **H** + A | Spectrogram sheets (existing Stage 7) and a **second-listener audit** of a Cochran-sized random sample (n ≥ 639 negatives, plus a positive sample). Fixes are made in the annotator, then Stages 6–7 re-run for the affected files | `Stage8_audit.csv`, contamination rate with CI |
 | **9** Split | A | Deterministic hash split 80/10/10, **grouped by recordist** (pairs and a recordist's clips stay together). Field continuous recordings are test-only; a separate calibration session is kept for thresholds. Reports balance and species coverage per partition | `Stage9out_split.csv` |
@@ -139,7 +167,7 @@ release/                       final dataset package (Stage 10)
 
 **Birds** (`audio/birds/…`, queue `birds.txt`):
 1. **P** is proposed at the **loudest** detected 3-s event. Listen (Space). Move it or pick another (V) if it isn't the clearest call of the labelled species. R rejects the file if no usable bird call exists.
-2. **N** is proposed only for recordings ≥ 6.5 s, by the **negative-seek algorithm** below. Listen to all 3 s at native rate. If **any** bird is audible, press C for the next candidate. Press X if none is clean, or U if unsure (the negative is dropped and P kept).
+2. **N** is proposed only for recordings ≥ 6.5 s, by the **negative-seek algorithm** below. Listen to all 3 s (at 16 kHz, as the device hears it). If **any** bird is audible, press C for the next candidate. Press X if none is clean, or U if unsure (the negative is dropped and P kept).
 3. Press S to save and move to the next file.
 
 **Non-birds** (`audio/grasshoppers|frogs|land_mammals|bats/…`, queue `nonbirds.txt`). This needs a **new non-bird mode** (C7), detected automatically from the path:
@@ -174,11 +202,11 @@ The round-robin queue means stopping at any point leaves a balanced set (B2). Th
 | C1 | Config: groups, ASEAN list for non-birds, `AUDIO_DIR`/`CLIPS_DIR`/`RELEASE_DIR`, min length 3.0 s at the earliest filter | `positive-label-curation/config.py` | 0.2 d |
 | C2 | Stage 1a: apply the < 3 s filter before the pool CSV is written; check that the ND token covers all variants | `Stage1_xc_fetch_bird_metadata.py` | 0.3 d |
 | C3 | Stage 1b (new): non-bird fetch per group × ASEAN country, with the same filters; `group` column | new `Stage1b_xc_fetch_nonbird_metadata.py` | 0.5 d |
-| C4 | Stage 3: download originals verbatim into group/species dirs; SHA-256, decoded duration, format and rate; drop < 3.0 s and their rows. Retire Stage 3a (v0 holds only 16 kHz conversions, nothing to seed) | `Stage3_download_and_convert.py` | 1 d |
+| C4 | Stage 3: download and convert to 16 kHz mono FLAC into group/species dirs; SHA-256, decoded duration, format and rate; drop < 3.0 s and their rows. Retire Stage 3a (v0 holds only 16 kHz conversions, nothing to seed) | `Stage3_download_and_convert.py` | 1 d |
 | C5 | Stage 4: decode originals; run per group | `Stage4_deduplicate_flac.py` | 0.5 d |
 | C6 | Stage 4b (new): round-robin queue builder and progress report | new `Stage4b_build_annotation_queues.py` | 0.5 d |
 | C7 | Annotator: `PAIR_MIN_DURATION = 6.5`; **non-bird mode** (one N window at the loudest event; group from path); log `group`; optional BirdNET flag (B6). Add tests | `annotation/` | 1–1.5 d |
-| C8 | Stage 6 (rewrite of old Stage 5): extract from sidecars at native rate and 16 kHz | `Stage5_extract_wav_from_flac.py` → `Stage6_extract_clips.py` | 1 d |
+| C8 | Stage 6 (rewrite of old Stage 5): extract from sidecars at 16 kHz | `Stage5_extract_wav_from_flac.py` → `Stage6_extract_clips.py` | 1 d |
 | C9 | Stage 7: balancing adapted to pos/neg, composition reporting, pair integrity | from `Stage6_balance_species.py` | 1 d |
 | C10 | Stage 8: audit sampler and contamination CI; reuse Stage 7 spectrogram sheets | from `Stage7_qa_spectrograms.py` | 0.5 d |
 | C11 | Stage 9 split (recordist-grouped hash) and Stage 10 manifest, checksums and datasheet | new | 1 d |

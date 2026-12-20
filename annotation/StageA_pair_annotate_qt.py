@@ -80,8 +80,11 @@ NEG_WAVE_SPAN_NORMAL = pg.mkBrush(0, 160, 200, 30)
 NEG_WAVE_EDGE_SELECTED = pg.mkPen((0, 80, 180), width=2)
 NEG_WAVE_EDGE_NORMAL = pg.mkPen((0, 150, 190), width=1)
 
-LOW_RATE_WARNING = ("⚠ ≤16 kHz source: content above 8 kHz is not audible. "
-                    "Annotate the native-rate copy (SB-1b) where possible.")
+# MyBAD's format is LOCKED at 16 kHz mono (decided 2026-12-20): every file is
+# loaded at 16 kHz, so the annotator hears and sees exactly what a 16 kHz
+# recorder captures. The label means "a bird is audible AT 16 kHz".
+ANNOTATION_SR = 16000
+LABEL_NOTE = "16 kHz: judge only what is audible here"
 
 
 class PairBox(base.SegmentBox):
@@ -137,7 +140,7 @@ class PairLoadWorker(QtCore.QObject):
     @QtCore.Slot()
     def run(self):
         try:
-            y, sr = librosa.load(self.path, sr=None)
+            y, sr = librosa.load(self.path, sr=ANNOTATION_SR)
             duration = len(y) / sr
             if duration < SEGMENT_DURATION:
                 self.failed.emit(self.path,
@@ -186,7 +189,7 @@ class PairDetectWorker(QtCore.QObject):
 # ── Main window ──────────────────────────────────────────────────────────────
 class PairAnnotator(base.Annotator):
     def __init__(self, folder=None, single_file=None, paths=None,
-                 annotator="", log_path=DEFAULT_LOG, mode="auto"):
+                 annotator="", log_path=DEFAULT_LOG, mode="auto", autoplay=False):
         # The base constructor gets no folder or file: it would start loading
         # before the pair state below exists. The queue is opened at the end
         # instead, once that state is in place (see also _ready).
@@ -201,6 +204,7 @@ class PairAnnotator(base.Annotator):
         self.annotator = annotator
         self.log_path = log_path
         self.mode_override = mode            # "auto" = from the file's group folder
+        self.autoplay = autoplay             # play the selected window on load / change
         self.mode = pc.MODE_BIRD
         self._ready = True
         self.setWindowTitle(APP_NAME)
@@ -401,9 +405,9 @@ class PairAnnotator(base.Annotator):
         self._redraw_segments()
         self._refresh_list()
         self.setWindowTitle(f"{APP_NAME} — {path}")
-        warn = f"   {LOW_RATE_WARNING}" if data["sr"] <= 16000 else ""
-        self.statusBar().showMessage(f"{os.path.basename(path)} — {note}{warn}")
+        self.statusBar().showMessage(f"{os.path.basename(path)} — {note}   ({LABEL_NOTE})")
         self._loading = False
+        self._maybe_autoplay()
 
     # ── Pair state ───────────────────────────────────────────────────────
     def _no_neg_status(self):
@@ -456,6 +460,16 @@ class PairAnnotator(base.Annotator):
         self._redraw_segments()
         self._follow_selection()
         self.statusBar().showMessage(message)
+        self._maybe_autoplay()
+
+    def _maybe_autoplay(self):
+        """With --autoplay, play the selected window (deferred to the event loop)."""
+        if self.autoplay and self.audio and self.selected is not None:
+            QtCore.QTimer.singleShot(0, self._autoplay_now)
+
+    def _autoplay_now(self):
+        if self.audio and self.selected is not None and not self.play_timer.isActive():
+            self.toggle_play()
 
     def _view_centre_window(self):
         lo, hi = self.spec_plot.viewRange()[0]
@@ -737,8 +751,6 @@ class PairAnnotator(base.Annotator):
         bw = d.get("bandwidth_hz")
         if bw == bw:                                  # not NaN
             parts.append(f"bw≈{bw / 1000:.1f} kHz")
-        if d["sr"] <= 16000:
-            parts.append("⚠ ≤16 kHz")
         if self.dirty:
             parts.append("•unsaved")
         self.info_label.setText(" | ".join(parts))
@@ -882,6 +894,9 @@ def parse_args():
     default_log = (DEFAULT_LOG if os.path.isdir(os.path.dirname(DEFAULT_LOG))
                    else os.path.join(HERE, "pair_annotation_log.csv"))
     p.add_argument("--log", default=default_log, help=f"Annotation log CSV (default: {default_log})")
+    p.add_argument("--autoplay", action="store_true",
+                   help="Play the selected window automatically on each file and after each "
+                        "candidate change (saves a Space press per action)")
     p.add_argument("--mode", choices=["auto", "bird", "nonbird"], default="auto",
                    help="auto: non-bird mode for files under a non-bird group folder "
                         "(grasshoppers, frogs, land_mammals, bats); otherwise bird mode")
@@ -916,7 +931,8 @@ def main():
     base._install_sigint(app)
     paths = read_path_list(args.list) if args.list else None
     win = PairAnnotator(folder=args.folder, single_file=args.file, paths=paths,
-                        annotator=args.annotator, log_path=args.log, mode=args.mode)
+                        annotator=args.annotator, log_path=args.log, mode=args.mode,
+                        autoplay=args.autoplay)
     win.show()
     pid = os.getpid()
     print(f"  {APP_NAME}  annotator={args.annotator}  log={args.log}", flush=True)
