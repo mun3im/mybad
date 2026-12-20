@@ -32,14 +32,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ven
 from stage4_core import DISPLAY_HOP, SEGMENT_DURATION  # noqa: E402
 
 # ── Pairing rules ────────────────────────────────────────────────────────────
-# A negative is only offered when a positive and a negative fit with room to
-# spare: 3 s + 3 s. Shorter recordings give a positive only.
-PAIR_MIN_DURATION = 2 * SEGMENT_DURATION
-
 # Minimum gap between a negative and the positive, and between a "tier 1"
 # negative and any detected sound event. Keeps call tails and reverberation
 # out of the bird-free window.
 CLEARANCE_S = 0.5
+
+# A negative is only offered when a positive, the clearance and a negative all
+# fit: 3 s + 0.5 s + 3 s = 6.5 s. At 6.0 s no valid pair exists, and saving
+# one would be refused. Shorter recordings give a positive only.
+PAIR_MIN_DURATION = 2 * SEGMENT_DURATION + CLEARANCE_S
 
 # Candidate grid for negative windows.
 CANDIDATE_STEP_S = 0.25

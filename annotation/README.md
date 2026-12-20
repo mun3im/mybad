@@ -4,7 +4,7 @@ Qt annotator for MyBAD's paired positive/negative clips (`SEABAD_REBUILD_PLAN.md
 
 For each source recording:
 - confirm **one bird-positive 3-s window (P)**;
-- if the recording is **≥ 6 s**, also confirm **one bird-free 3-s window (N) from the same file**.
+- if the recording is **≥ 6.5 s** (3 s + 0.5 s clearance + 3 s), also confirm **one bird-free 3-s window (N) from the same file**.
 
 A pair shares device, codec, gain, recordist, site and background, which removes the source cues that let a detector separate the classes without listening for birds.
 

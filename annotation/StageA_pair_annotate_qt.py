@@ -463,7 +463,7 @@ class PairAnnotator(base.Annotator):
             return
         if self.audio["duration"] < pc.PAIR_MIN_DURATION:
             self.statusBar().showMessage(
-                f"Recording shorter than {pc.PAIR_MIN_DURATION:.0f} s: positive only, no negative.")
+                f"Recording shorter than {pc.PAIR_MIN_DURATION:.1f} s: positive only, no negative.")
             return
         if not self.neg_candidates:
             self.statusBar().showMessage(
@@ -498,7 +498,7 @@ class PairAnnotator(base.Annotator):
             return
         if self.audio["duration"] < pc.PAIR_MIN_DURATION:
             self.statusBar().showMessage(
-                f"Recording shorter than {pc.PAIR_MIN_DURATION:.0f} s: positive only, no negative.")
+                f"Recording shorter than {pc.PAIR_MIN_DURATION:.1f} s: positive only, no negative.")
             return
         w = self._view_centre_window()
         pos, _neg = self._pair()

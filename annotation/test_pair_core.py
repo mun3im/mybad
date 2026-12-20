@@ -62,6 +62,15 @@ class TestNegativeCandidates(unittest.TestCase):
         y = noise(5.0)
         self.assertEqual(pc.propose_negative_candidates(y, SR, 5.0, [], (0, 3)), [])
 
+    def test_pair_minimum_is_six_and_a_half_seconds(self):
+        self.assertAlmostEqual(pc.PAIR_MIN_DURATION, 6.5)
+        y = noise(6.2)
+        self.assertEqual(pc.propose_negative_candidates(y, SR, 6.2, [], (0, 3)), [])
+        y = noise(6.6)
+        cands = pc.propose_negative_candidates(y, SR, 6.6, [], (0, 3))
+        self.assertTrue(cands)
+        self.assertGreaterEqual(cands[0]["start"], 3.5 - 1e-9)
+
     def test_clearance_from_positive_and_tier1_from_events(self):
         cands = pc.propose_negative_candidates(self.y, SR, self.dur, self.events, self.pos)
         self.assertTrue(cands)

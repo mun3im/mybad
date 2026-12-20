@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""
+Stage4b_build_annotation_queues.py
+
+Build the annotation queue for the MyBAD pair annotator
+(annotation/StageA_pair_annotate_qt.py --list ...).
+
+Order is ROUND-ROBIN BY SPECIES: round 1 takes the best recording of every
+species, round 2 the second best, and so on. Annotation is budgeted and may stop
+early, and wherever it stops the annotated set is as species-balanced as the
+pool allows.
+
+Within a species, recordings are ranked:
+  1. can pair (duration >= PAIR_MIN_DURATION, 6.5 s) first: with 1:1 class
+     balance (BUILD_PLAN.md, B3) the number of same-recording negatives caps
+     the dataset size, and only these recordings can supply one;
+  2. tier (1 = Malaysia, 2 = region, 3 = anywhere);
+  3. Xeno-Canto quality A > B > C > D > E > unrated;
+  4. xc id (deterministic tie-break).
+
+Recordings under 3.0 s (decoded length) and ND-licensed recordings are excluded.
+
+Outputs in <out>/:
+  birds_<target>.txt      the first <target> files (one path per line)
+  birds_reserve.txt       the next <reserve> files, for rejects
+  birds_queue.csv         every eligible file with rank, round and ranking keys
+  birds_queue_report.txt  counts, coverage, estimates, code commit
+
+Usage:
+  python Stage4b_build_annotation_queues.py                 # defaults below
+  python Stage4b_build_annotation_queues.py --target 15000 --reserve-frac 0.2
+"""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+from collections import defaultdict
+from datetime import datetime
+
+import pandas as pd
+import soundfile as sf
+
+import config
+
+PAIR_MIN_DURATION = 6.5          # 3 s + 0.5 s clearance + 3 s (annotation/pair_core.py)
+MIN_DURATION = 3.0
+QUALITY_ORDER = {"A": 0, "B": 1, "C": 2, "D": 3, "E": 4}
+SECONDS_PER_FILE = 15.0          # annotation-time estimate for the report
+
+FILE_RE = re.compile(r"^xc(\d+)_([A-Za-z-]*)\.(flac|wav|mp3|ogg|m4a)$", re.IGNORECASE)
+
+
+def git_commit():
+    try:
+        out = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)),
+                              "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+        dirty = subprocess.run(["git", "-C", os.path.dirname(os.path.abspath(__file__)),
+                                "status", "--porcelain"], capture_output=True, text=True).stdout.strip()
+        return out.stdout.strip() + ("+dirty" if dirty else "")
+    except OSError:
+        return "unknown"
+
+
+def scan_audio(audio_dir):
+    """{xc_id: path} for every audio file under audio_dir/<Species>/."""
+    found = {}
+    for root, _dirs, files in os.walk(audio_dir):
+        for fn in files:
+            m = FILE_RE.match(fn)
+            if m:
+                found[int(m.group(1))] = os.path.join(root, fn)
+    return found
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--metadata", default=os.path.join(config.METADATA_DIR, "v0_import",
+                                                       "Stage1out_xc_bird_metadata.csv"))
+    ap.add_argument("--audio", default=os.path.join(config.DATASET_ROOT, "audio", "birds"))
+    ap.add_argument("--out", default=os.path.join(config.METADATA_DIR, "queues"))
+    ap.add_argument("--target", type=int, default=15000)
+    ap.add_argument("--reserve-frac", type=float, default=0.2)
+    args = ap.parse_args()
+
+    meta = pd.read_csv(args.metadata, low_memory=False)
+    meta["id"] = pd.to_numeric(meta["id"], errors="coerce")
+    meta = meta.dropna(subset=["id"]).drop_duplicates("id").set_index("id")
+    files = scan_audio(args.audio)
+    print(f"metadata rows: {len(meta):,}   audio files: {len(files):,}")
+
+    rows, skipped = [], defaultdict(int)
+    for i, (xc_id, path) in enumerate(sorted(files.items())):
+        if i and i % 5000 == 0:
+            print(f"  checked {i:,} files …", flush=True)
+        if xc_id not in meta.index:
+            skipped["no_metadata"] += 1
+            continue
+        m = meta.loc[xc_id]
+        if config.EXCLUDED_LICENSE_TOKEN in str(m.get("lic", "")).lower():
+            skipped["nd_licence"] += 1
+            continue
+        try:
+            info = sf.info(path)
+            dur = info.frames / info.samplerate
+        except Exception:                                   # noqa: BLE001
+            skipped["unreadable"] += 1
+            continue
+        if dur < MIN_DURATION:
+            skipped["under_3s"] += 1
+            continue
+        tier = pd.to_numeric(m.get("tier"), errors="coerce")
+        rows.append({
+            "xc_id": xc_id, "path": path,
+            "species": os.path.basename(os.path.dirname(path)),
+            "sci": f"{m.get('gen', '')} {m.get('sp', '')}".strip(),
+            "duration_s": round(dur, 3), "samplerate": info.samplerate,
+            "can_pair": dur >= PAIR_MIN_DURATION,
+            "tier": int(tier) if pd.notna(tier) else 9,
+            "q": str(m.get("q", "")).strip().upper(),
+            "cnt": m.get("cnt", ""), "rec": m.get("rec", ""), "lic": m.get("lic", ""),
+        })
+    df = pd.DataFrame(rows)
+    if df.empty:
+        sys.exit("No eligible files found.")
+
+    df["q_rank"] = df["q"].map(QUALITY_ORDER).fillna(9).astype(int)
+    df = df.sort_values(["species", "can_pair", "tier", "q_rank", "xc_id"],
+                        ascending=[True, False, True, True, True])
+    df["round"] = df.groupby("species").cumcount() + 1
+    df = df.sort_values(["round", "species"]).reset_index(drop=True)
+    df["rank"] = df.index + 1
+
+    n_target = min(args.target, len(df))
+    n_reserve = min(int(round(args.target * args.reserve_frac)), len(df) - n_target)
+    os.makedirs(args.out, exist_ok=True)
+    tgt_path = os.path.join(args.out, f"birds_{n_target // 1000}k.txt" if n_target % 1000 == 0
+                            else f"birds_{n_target}.txt")
+    res_path = os.path.join(args.out, "birds_reserve.txt")
+    csv_path = os.path.join(args.out, "birds_queue.csv")
+    rep_path = os.path.join(args.out, "birds_queue_report.txt")
+
+    commit = git_commit()
+    stamp = datetime.now().isoformat(timespec="seconds")
+    header = f"# MyBAD bird annotation queue, built {stamp}, code {commit}\n"
+    with open(tgt_path, "w") as f:
+        f.write(header + "\n".join(df["path"].iloc[:n_target]) + "\n")
+    with open(res_path, "w") as f:
+        f.write(header.replace("queue", "RESERVE queue") +
+                "\n".join(df["path"].iloc[n_target:n_target + n_reserve]) + "\n")
+    df.drop(columns=["q_rank"]).to_csv(csv_path, index=False)
+
+    tgt = df.iloc[:n_target]
+    rounds_complete = int((tgt.groupby("species")["round"].max()
+                           == df.groupby("species")["round"].max()).sum())
+    lines = [
+        f"MyBAD bird annotation queue — {stamp}",
+        f"code commit: {commit}",
+        f"metadata: {args.metadata}",
+        f"audio:    {args.audio}",
+        "",
+        f"eligible files: {len(df):,}   skipped: {dict(skipped) or 'none'}",
+        f"species: {df['species'].nunique():,}   max recordings per species: {df.groupby('species').size().max()}",
+        f"can pair (>= {PAIR_MIN_DURATION} s): {int(df['can_pair'].sum()):,} of {len(df):,}",
+        f"sample rates: {df['samplerate'].value_counts().to_dict()}",
+        "",
+        f"TARGET {n_target:,} files -> {tgt_path}",
+        f"  species covered: {tgt['species'].nunique():,} (all recordings queued for {rounds_complete} species)",
+        f"  rounds: 1–{int(tgt['round'].max())} (round r = r-th best recording of each species)",
+        f"  can pair: {int(tgt['can_pair'].sum()):,}   tier 1 (Malaysia): {int((tgt['tier'] == 1).sum()):,}",
+        f"  est. annotation time at {SECONDS_PER_FILE:.0f} s/file: {n_target * SECONDS_PER_FILE / 3600:.0f} h",
+        f"RESERVE {n_reserve:,} files -> {res_path}",
+        "",
+        "Annotate with:",
+        f"  python3 ~/Dropbox/Conda/MyBAD/annotation/StageA_pair_annotate_qt.py --list {tgt_path} --annotator <id>",
+        "",
+        "Note: Stage 4 deduplication has not been run on this pool yet; duplicates found later are dropped at extraction.",
+        "Note: audio is the v0 16 kHz conversion (decision B1); content above 8 kHz is not audible.",
+    ]
+    with open(rep_path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
+if __name__ == "__main__":
+    main()
