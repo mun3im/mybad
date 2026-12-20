@@ -5,7 +5,7 @@ hours for long Xeno-Canto downloads.
 
 Every --interval seconds it records three numbers:
   line_kbps  general internet speed: 5 MB from Cloudflare's speed-test endpoint
-  xc_kbps    Xeno-Canto on ONE connection: a 1 MB Range request on a fixed recording
+  xc_kbps    Xeno-Canto on ONE connection: a 256 kB Range request on a fixed recording
   job_kbps   actual throughput of the running Stage 3b job: growth of the audio
              folders since the previous sample (0 when no job is running)
 Separating them shows whether a slow hour is the local line or Xeno-Canto.
@@ -13,7 +13,8 @@ Separating them shows whether a slow hour is the local line or Xeno-Canto.
   python line_speed_logger.py log      # runs until stopped (Ctrl+C / kill)
   python line_speed_logger.py report   # median per hour of day, best hours first
 
-Load is light: about 6 MB per sample, ~860 MB/day at the default 10 minutes.
+Load is light: about 5.3 MB per sample, ~760 MB/day at the default 10 minutes.
+Samples start every --interval seconds regardless of how long a probe takes.
 """
 
 import argparse
@@ -30,7 +31,7 @@ DEFAULT_OUT = "/Volumes/Evo/MyBAD/metadata/line_speed.csv"
 AUDIO_DIR = "/Volumes/Evo/MyBAD/audio"
 LINE_URL = "https://speed.cloudflare.com/__down?bytes=5000000"
 XC_URL = "https://xeno-canto.org/971634/download"          # 4.5 MB MP3 (Eastern Gray Gibbon)
-XC_RANGE = "bytes=0-999999"
+XC_RANGE = "bytes=0-262143"          # 256 kB: ~25 s at XC's ~10 KB/s per connection
 FIELDS = ["timestamp", "hour", "line_kbps", "xc_kbps", "job_kbps", "job_running", "error"]
 
 
@@ -59,6 +60,7 @@ def log(out, interval):
     prev_bytes, prev_t = audio_bytes(), time.time()
     print(f"logging every {interval}s to {out} (Ctrl+C to stop)", flush=True)
     while True:
+        t_start = time.time()
         row, errs = {"timestamp": datetime.now().isoformat(timespec="seconds"),
                      "hour": datetime.now().hour}, []
         for key, url, hdr in (("line_kbps", LINE_URL, None),
@@ -80,7 +82,7 @@ def log(out, interval):
                 new = False
             w.writerow(row)
         print(row, flush=True)
-        time.sleep(interval)
+        time.sleep(max(0.0, interval - (time.time() - t_start)))
 
 
 def report(out):

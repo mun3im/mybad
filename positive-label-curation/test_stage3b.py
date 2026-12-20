@@ -80,6 +80,19 @@ class TestStage3b(unittest.TestCase):
         self.assertEqual(sf.info(flac).samplerate, 16000)
         self.assertFalse(os.path.exists(os.path.splitext(flac)[0] + ".wav"))
 
+    def test_old_layout_partial_is_resumed_not_restarted(self):
+        meta_rows([31]).to_csv(self.meta, index=False)
+        flac, orig, _g, ext = s3b.destination(meta_rows([31]).iloc[0], self.audio)
+        os.makedirs(os.path.dirname(flac))
+        old = os.path.splitext(flac)[0] + ext + ".part"          # pre-lock name
+        with open(old, "wb") as f:
+            f.write(b"x" * 5000)
+        with open(orig + ".part", "wb") as f:                   # smaller new-layout partial
+            f.write(b"y" * 100)
+        s3b.adopt_old_partial(orig)
+        self.assertFalse(os.path.exists(old))
+        self.assertEqual(os.path.getsize(orig + ".part"), 5000)   # the larger one is kept
+
     def test_existing_16k_flac_recorded_without_download(self):
         meta_rows([5], group="birds").to_csv(self.meta, index=False)
         flac, *_ = s3b.destination(meta_rows([5]).iloc[0], self.audio, "birds")

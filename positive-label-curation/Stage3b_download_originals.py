@@ -102,10 +102,27 @@ def expected_bytes(row):
 
 
 def priority_key(job):
-    row, _flac, _orig, gdir, *_ = job
-    return (GROUP_PRIORITY.get(gdir, 1),
+    row, _flac, _orig, gdir, _ext, need_download = job
+    return (1 if need_download else 0,        # converting / recording needs no bandwidth: first
+            GROUP_PRIORITY.get(gdir, 1),
             0 if safe_str(row.get("cnt")) == config.SPECIES_COUNTRY else 1,
             expected_bytes(row))
+
+
+def adopt_old_partial(orig_path):
+    """Resume a partial download left by the pre-lock layout ('<stem><ext>.part').
+
+    Both partials start at byte 0 of the same file, so the larger one is a
+    superset: keep it under the current name and drop the other.
+    """
+    stem, ext = orig_path.rsplit(".orig", 1)
+    old, new = stem + ext + ".part", orig_path + ".part"
+    if not os.path.exists(old):
+        return
+    if not os.path.exists(new) or os.path.getsize(old) > os.path.getsize(new):
+        os.replace(old, new)
+    else:
+        os.remove(old)
 
 
 def original_on_disk(flac_path):
@@ -191,6 +208,7 @@ def process_one(row, flac, orig, gdir, ext, need_download):
     """
     os.makedirs(os.path.dirname(flac), exist_ok=True)
     if need_download:
+        adopt_old_partial(orig)
         ok, err, _n, _t = download_resumable(safe_str(row.get("file")), orig)
         if not ok:
             return "failed", err
@@ -275,7 +293,9 @@ def plan_jobs(meta, done_rows, audio_dir, group_dir, limit=None, max_expected_mb
             jobs.append((row, flac, existing, gdir, ext, False))
             counts["convert"] += 1
             continue
-        if (max_expected_mb and not os.path.exists(orig + ".part")
+        has_partial = os.path.exists(orig + ".part") or os.path.exists(
+            orig.replace(".orig", "", 1) + ".part")
+        if (max_expected_mb and not has_partial
                 and expected_bytes(row) > max_expected_mb * 1e6):
             counts["skipped_large"] += 1
             continue
